@@ -3,7 +3,7 @@ import json
 import csv
 import os
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 
 def load_json_files(directory_path):
     """
@@ -17,7 +17,9 @@ def load_json_files(directory_path):
             with open(file_path, 'r', encoding='utf-8') as f:
                 for line_number, line in enumerate(f, 1):
                     try:
-                        yield json.loads(line)
+                        review = json.loads(line)
+                        if isinstance(review, dict):
+                            yield review
                     except json.JSONDecodeError:
                         print(f"Предупреждение: Некорректный JSON в файле {filename} на строке {line_number}. Пропуск.")
                         continue  # Пропускаем строки, которые не являются корректным JSON
@@ -62,7 +64,7 @@ def list_products_by_rating(data):
             if isinstance(helpful_votes, list) and len(helpful_votes) >= 1:
                 try:
                     helpful = int(helpful_votes[0])
-                    if helpful < 0:
+                    if helpful < 1:
                         helpful = 1
                 except (ValueError, TypeError):
                     helpful = 1
@@ -88,8 +90,8 @@ def most_popular_products_period(data, start_date, end_date):
     """
     popularity = defaultdict(int)
     try:
-        start = datetime.strptime(start_date, '%Y-%m-%d')
-        end = datetime.strptime(end_date, '%Y-%m-%d')
+        start = datetime.strptime(start_date, '%Y-%m-%d').date()
+        end = datetime.strptime(end_date, '%Y-%m-%d').date()
     except ValueError:
         print("Неверный формат даты. Используйте YYYY-MM-DD.")
         return
@@ -103,11 +105,11 @@ def most_popular_products_period(data, start_date, end_date):
         if not isinstance(unix_time, int):
             continue
         try:
-            date = datetime.fromtimestamp(unix_time)
+            date = datetime.fromtimestamp(unix_time, timezone.utc).date()
             if start <= date <= end:
                 popularity[product] += 1
                 matched_reviews += 1
-        except (ValueError, OSError):
+        except (ValueError, OverflowError, OSError):
             continue  # Пропускаем некорректные даты
 
     if matched_reviews == 0:
@@ -130,7 +132,7 @@ def search_reviews(data, search_text):
     matched_reviews = 0
     for review in data:
         review_text = review.get('reviewText') or review.get('reviewContent') or review.get('body')
-        if review_text and search_text.lower() in review_text.lower():
+        if isinstance(review_text, str) and search_text.lower() in review_text.lower():
             product = review.get('asin')
             results.append((product, review_text))
             matched_reviews += 1
@@ -154,8 +156,14 @@ def main():
     args = parser.parse_args()
 
     if not os.path.isdir(args.directory_path):
-        print(f"Ошибка: Путь '{args.directory_path}' не является директорией или не существует.")
-        return
+        parser.error(f"Нет директории: {args.directory_path}")
+    try:
+        start = datetime.strptime(args.start_date, '%Y-%m-%d')
+        end = datetime.strptime(args.end_date, '%Y-%m-%d')
+    except ValueError:
+        parser.error("Используйте формат YYYY-MM-DD.")
+    if end < start:
+        parser.error("Конечная дата раньше начальной.")
 
     print("Загрузка данных из всех JSON-файлов...")
     data = load_json_files(args.directory_path)
